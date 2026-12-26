@@ -1,5 +1,7 @@
 # Flipper One System Testing
 
+[Framework results and reproduction steps](docs/framework-validation.md) | [Proposed component baseline](docs/component-baseline-proposal.md)
+
 Tests, tools, and testing documentation for Flipper One. Use this repository
 for repeatable test runs, candidate assessment, and focused checks,
 diagnostics, and measurements on a selected device or build.
