@@ -85,8 +85,24 @@ time.sleep(5)
         else:
             ctx.resources.shell.run(['true'], 'hang', timeout=300, check=False)
     assert time.monotonic() - start < 4
-    with pytest.raises(ProcessLookupError):
-        os.kill(int(pid.read_text()), 0)
+    child = int(pid.read_text())
+    if mode == 'sshpass':
+        # The wrapper can exit before its child is reaped. Keep the original
+        # deadline shorter than the fake command's natural five-second exit.
+        deadline = min(start + 4, time.monotonic() + 0.5)
+        while True:
+            try:
+                os.kill(child, 0)
+            except ProcessLookupError:
+                break
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                pytest.fail('SSH child still present after wrapper cancellation')
+            time.sleep(min(0.01, remaining))
+        assert time.monotonic() - start < 4
+    else:
+        with pytest.raises(ProcessLookupError):
+            os.kill(child, 0)
     if mode != 'transfer':
         assert 'partial output' in (tmp_path / 'hang.log').read_text()
     ssh(tmp_path, 'print("ok")')
