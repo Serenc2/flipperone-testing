@@ -36,7 +36,12 @@ def assert_wifi_transfer(transfer, reporting):
         assert server.get('download_sha256') == download, 'Wi-Fi download checksum differs from the reference'
         assert client.get('upload_sha256') == upload, 'Router upload checksum differs from the reference'
         assert client.get('download_sha256') == download, 'Router download checksum differs from the reference'
-        assert client['lease_before'] == client['lease_after'], transfer
+    with reporting.step('Verify the same bound DHCP lease covered the Wi-Fi transfer'):
+        lease = client['lease_before']
+        assert isinstance(lease, dict) and lease == client['lease_after'], transfer
+        assert lease.get('status') == 'bound' and lease.get('address') == transfer['address'], transfer
+        for field in ('.id', 'mac-address'):
+            assert isinstance(lease.get(field), str) and lease[field].strip(), transfer
 
 
 def assert_link_down(reply, reporting):
