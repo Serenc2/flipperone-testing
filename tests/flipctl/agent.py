@@ -495,9 +495,33 @@ def app_lifecycle():
 KODI_UNIT = 'kodi.service'
 
 
-def kodi_running():
-    """Kodi's own binary; the kodi and kodi-standalone wrappers around it do not count."""
-    return subprocess.run(['pgrep', '-x', 'kodi.bin'], capture_output=True, timeout=3).returncode == 0
+def kodi_control_group():
+    value = subprocess.run(['systemctl', 'show', '--property=ControlGroup', '--value', KODI_UNIT],
+                           capture_output=True, text=True, check=True, timeout=5).stdout.strip()
+    return value if value.startswith('/') and value != '/' else None
+
+
+def kodi_running(group=None):
+    """Match Kodi's binary in the service cgroup or a child, ignoring other sessions."""
+    group = group or kodi_control_group()
+    if not group:
+        return False
+    result = subprocess.run(['pgrep', '-x', 'kodi[.]bin'], capture_output=True, text=True, timeout=3)
+    if result.returncode == 1:
+        return False
+    if result.returncode != 0:
+        raise RuntimeError(f'pgrep failed with exit code {result.returncode}')
+    for pid in result.stdout.splitlines():
+        try:
+            lines = Path(f'/proc/{int(pid)}/cgroup').read_text().splitlines()
+        except FileNotFoundError:
+            continue  # The process exited between enumeration and inspection.
+        membership = next((line[3:] for line in lines if line.startswith('0::')), None)
+        if not membership:
+            raise RuntimeError(f'No unified cgroup membership for PID {pid}')
+        if membership == group or membership.startswith(group + '/'):
+            return True
+    return False
 
 
 def kodi_unit():
@@ -541,6 +565,10 @@ def mediabox(profile):
         if not started:
             raise RuntimeError('Kodi did not stay alive after the TV Media Box profile booted: '
                                + KODI_UNIT + ' is ' + (kodi_unit() or 'unknown'))
+        # The unit may lose its ControlGroup property once stopped.
+        original_group = kodi_control_group()
+        if not original_group:
+            raise RuntimeError('Cannot identify the Kodi control group before stop')
     stopped = restarted = None
     pending = None
 
@@ -558,7 +586,7 @@ def mediabox(profile):
             subprocess.run(['systemctl', 'stop', KODI_UNIT], capture_output=True, timeout=30)
             deadline = time.monotonic() + 15
             while time.monotonic() < deadline:
-                stopped = {'unit': kodi_unit(), 'kodi_running': kodi_running()}
+                stopped = {'unit': kodi_unit(), 'kodi_running': kodi_running(original_group)}
                 if stopped['unit'] in ('inactive', 'failed') and not stopped['kodi_running']:
                     break
                 time.sleep(0.5)
