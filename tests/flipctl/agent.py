@@ -311,6 +311,8 @@ def app_lifecycle_in(panel, uid, home, env):
             closed = not hosted_app_pids(uid, data)
             if not closed:
                 raise HelloAppCloseTimeout('Close input did not terminate the hosted Hello World app')
+        with step('Read the panel stream after closing Hello World'):
+            post_close_frame = panel.frame()
         with step('Uninstall Hello World through the app manager'):
             deadline = time.monotonic() + 5
             while True:
@@ -319,7 +321,8 @@ def app_lifecycle_in(panel, uid, home, env):
                     break
                 time.sleep(0.2)
         return {'catalogue_provenance': offer['catalogue_provenance'], 'install': install, 'sha256': digest, 'launch': launch, 'hosted_pids': pids,
-                'frame': frame, 'closed_via_input': closed, 'remove': removal,
+                'frame': frame, 'post_close_frame': post_close_frame,
+                'closed_via_input': closed, 'remove': removal,
                 'running_uninstall_refused': refused,
                 'input_ready_window': ready_window,
                 'files_removed': not any(p.exists() for p in (bundle, data, cache)),

@@ -97,3 +97,8 @@ def test_app_manager_install_run_close_uninstall(run_application, reporting, ver
         assert result['closed_via_input'] and result['remove']['ok'], result
         assert result['files_removed'] and result['inventory_restored'], result
         assert result['isolated_instance_stopped'], result
+    with reporting.step('Verify a complete nonuniform panel frame was served after close'):
+        frame = result['post_close_frame']
+        geometry = (frame['x'], frame['y'], frame['width'], frame['height'], frame['bytes'])
+        assert geometry == (0, 0, 256, 144, 36864), f'Incomplete post-close panel frame: {frame}'
+        assert frame['distinct_greys'] >= 2, 'Uniform post-close panel frame'
