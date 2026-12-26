@@ -81,6 +81,21 @@ def test_a_flag_under_a_credential_like_name_is_not_learned_as_a_secret():
     assert sanitizer.clean_text('normal') == '[redacted]rmal'
 
 
+def test_text_without_separators_still_masks_registered_literals():
+    assert redaction.clean_text('ab-xyz-ab', ('xyz',)) == 'ab-[redacted]-ab'
+
+
+@pytest.mark.parametrize('separator', [' ', '\t', '\u00a0', ':', '='])
+def test_text_rule_separators_preserve_masking(separator):
+    text = 'token' + separator + 'example'
+    assert redaction.clean_text(text) == 'token' + separator + '[redacted]'
+
+
+@pytest.mark.parametrize('key', ['SSHPASS', 'sshpass', 'access_key', 'api-key', 'privatekey'])
+def test_assignment_filter_keeps_masking(key):
+    assert redaction.clean_text(key + '=example') == key + '=[redacted]'
+
+
 def test_long_hyphenated_text_is_cleaned_in_linear_time():
     text = 'ab-' * 60_000
     started = time.perf_counter()

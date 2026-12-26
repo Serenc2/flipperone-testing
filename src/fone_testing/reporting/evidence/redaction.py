@@ -30,6 +30,11 @@ _TEXT_RULES = (
     (re.compile(r'(?i)(https?://)[^/@\s]+:[^/@\s]+@'), r'\1' + REDACTED + '@'),
     (re.compile(r'-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----.*?(?:-----END [A-Z0-9 ]*PRIVATE KEY-----|\Z)', re.S),
      '[redacted private key]'),
+)
+
+# Both assignment rules require a sensitive name or the SSHPASS variable.
+_SSHPASS_NAME = re.compile(r'SSHPASS', re.I)
+_ASSIGNMENT_RULES = (
     # name=value, name: value and "name value".
     (re.compile(r'''(?i)((?:\b[\w-]{0,64}(?:password|passwd|token|secret|credential|access_key)[\w-]*'''
                 r'''|\bSSHPASS(?!\s+-)|\bauthorization)\b["']?\s*(?:[:=]\s*|\s+))''' + _VALUE), r'\1' + REDACTED),
@@ -87,6 +92,9 @@ def clean_text(text, secrets=()):
     text = scrub_text(text, secrets)
     for pattern, replacement in _TEXT_RULES:
         text = pattern.sub(replacement, text)
+    if SENSITIVE_KEY.search(text) or _SSHPASS_NAME.search(text):
+        for pattern, replacement in _ASSIGNMENT_RULES:
+            text = pattern.sub(replacement, text)
     return text
 
 
