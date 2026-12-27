@@ -1,0 +1,16 @@
+[
+  {
+    "board_id": "example-a", "session_id": "run-1", "seq": 0, "elapsed_ms": 0,
+    "power_supply": [
+      {"name": "bq28z620-0", "type": "Battery", "present": "1", "capacity": "72"},
+      {"name": "bq257xx-charger", "type": "USB", "online": "1"}
+    ]
+  },
+  {
+    "board_id": "example-a", "session_id": "run-1", "seq": 1, "elapsed_ms": 10000,
+    "power_supply": [
+      {"name": "bq28z620-0", "type": "Battery", "present": "1", "capacity": "71"},
+      {"name": "bq257xx-charger", "type": "USB", "online": "1"}
+    ]
+  }
+]
