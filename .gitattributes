@@ -1,2 +1,3 @@
 .githooks/* text eol=lf
 test-data/**/*.wav binary
+docs/validation-preview/*.patch text eol=lf

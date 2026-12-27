@@ -1,0 +1,84 @@
+diff --git a/tests/e2e/mediabox/test_mediabox_hdmi.py b/tests/e2e/mediabox/test_mediabox_hdmi.py
+index e7035fe..5bde365 100644
+--- a/tests/e2e/mediabox/test_mediabox_hdmi.py
++++ b/tests/e2e/mediabox/test_mediabox_hdmi.py
+@@ -1,6 +1,5 @@
+ """Physical MediaBox boot and playback smoke on an analyzer-equipped lease."""
+ from fone_testing.sdk import Dut, Profile, Lab
+-from itertools import groupby
+ from pathlib import Path
+ 
+ import allure
+@@ -11,10 +10,10 @@ from tests.e2e.mediabox.playback import KodiPlayback, wait_for_picture
+ 
+ 
+ def paused_crc(samples):
+-    # A pause indicator can disappear during the sampling window.
+-    stable = [crc for crc, run in groupby(samples) if crc and len(list(run)) >= 3]
+-    assert stable, f'HDMI picture did not settle on pause: {samples}'
+-    return stable[-1]
++    # The overlay may disappear during sampling. Check that the picture settled at the end.
++    tail = samples[-3:]
++    assert len(tail) == 3 and tail[0] and len(set(tail)) == 1, f'HDMI picture did not settle on pause: {samples}'
++    return tail[0]
+ 
+ 
+ def verify_picture(picture):
+diff --git a/tests/framework/resources/test_hdmi_pause.py b/tests/framework/resources/test_hdmi_pause.py
+new file mode 100644
+index 0000000..83a96a1
+--- /dev/null
++++ b/tests/framework/resources/test_hdmi_pause.py
+@@ -0,0 +1,52 @@
++"""Exercise the MediaBox HDMI verdict without hardware or real-time waits."""
++from contextlib import nullcontext
++from types import SimpleNamespace
++from unittest.mock import Mock
++
++import pytest
++
++from tests.e2e.mediabox import test_mediabox_hdmi as hdmi
++
++
++def picture(crc):
++    return dict(signal=True, timing='<1920x1080.p.60Hz.synthetic>', crc=crc)
++
++
++def run_playback(pause, evidence):
++    moving = [11, 12, 13]
++    windows = iter((moving, pause, moving))
++    analyzer = SimpleNamespace(
++        picture=lambda: picture(10),
++        sample=lambda: dict(sync_losses=0, samples=[picture(crc) for crc in next(windows)]),
++    )
++    positions = iter([dict(speed=0, position=9), dict(speed=1, position=17)])
++
++    def kodi(action):
++        if action == 'state':
++            return next(positions)
++        if action == 'play':
++            return dict(speed=1, position=1)
++        if action == 'pause':
++            return dict(speed=0, position=9)
++
++    playback = SimpleNamespace(step=lambda title: nullcontext(), kodi=Mock(side_effect=kodi))
++    try:
++        hdmi.exercise(playback, analyzer, evidence)
++    finally:
++        playback.kodi.assert_called_with('stop')
++
++
++@pytest.mark.parametrize('pause', [[1, 1, 1, 2, 3, 4], [1, 1, 1, 2, 2]])
++def test_temporary_plateau_does_not_prove_pause_settled(pause):
++    evidence = {}
++    with pytest.raises(AssertionError, match='did not settle on pause'):
++        run_playback(pause, evidence)
++    assert 'resume' not in evidence
++
++
++@pytest.mark.parametrize('pause', [[7, 7, 7], [1, 2, 7, 7, 7], [1, 1, 1, 7, 7, 7]])
++def test_pause_can_settle_after_overlay_disappears(pause):
++    evidence = {}
++    run_playback(pause, evidence)
++    assert evidence['paused_crc'] == 7
++    assert 'menu_after_stop' in evidence

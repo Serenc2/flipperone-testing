@@ -1,0 +1,155 @@
+diff --git a/tests/linux/networking/assertions.py b/tests/linux/networking/assertions.py
+new file mode 100644
+--- /dev/null
++++ b/tests/linux/networking/assertions.py
+@@ -0,0 +1,22 @@
++"""Match both radio functions to the board's USB topology."""
++from pathlib import PurePosixPath
++import re
++
++from tests.linux.assertions import require
++from tests.linux.board_expectations import ONBOARD_USB_LINKS
++
++
++def nearest_usb_device(path):
++    # The radio device resolves to an interface such as .../2-1.1/2-1.1:1.2.
++    # Match the closest device component, never an ancestor hub or a prefix.
++    if not isinstance(path, str) or not path.startswith('/sys/devices/'):
++        return None
++    return next((part for part in reversed(PurePosixPath(path).parts)
++                 if re.fullmatch(r'[0-9]+-[0-9]+(?:\.[0-9]+)*', part)), None)
++
++
++def require_onboard_radio(items, description, *, driver, reporting):
++    model = '0e8d:7961'
++    port, = (name for name, usb_id, _, _ in ONBOARD_USB_LINKS if usb_id == model)
++    adapters = [dict(item, usb_port=nearest_usb_device(item.get('path'))) for item in items]
++    return require(adapters, description, driver=driver, usb_id=model, usb_port=port, reporting=reporting)
+diff --git a/tests/linux/networking/bluetooth/test_initialization.py b/tests/linux/networking/bluetooth/test_initialization.py
+--- a/tests/linux/networking/bluetooth/test_initialization.py
++++ b/tests/linux/networking/bluetooth/test_initialization.py
+@@ -1,7 +1,7 @@
+ """Linux initialization tests for networking/bluetooth."""
+ import allure
+ import pytest
+-from tests.linux.assertions import require
++from tests.linux.networking.assertions import require_onboard_radio
+ 
+ 
+ pytestmark = [pytest.mark.fone_platform("linux"), pytest.mark.linux_smoke, pytest.mark.device_baseline]
+@@ -26,4 +26,4 @@
+     @pytest.mark.fone_identity('7ecdce3aa577df7307f8db67a2564fc6', testops_id=14921,
+         legacy_full_name='tests.product.networking.bluetooth.test_initialization.TestBluetoothInitialization#test_bluetooth_initialized')
+     def test_bluetooth_initialized(self, devices, reporting):
+-        require(devices['bluetooth'], 'On-board Bluetooth HCI', driver='btusb', usb_id='0e8d:7961', reporting=reporting)
++        require_onboard_radio(devices['bluetooth'], 'On-board Bluetooth HCI', driver='btusb', reporting=reporting)
+diff --git a/tests/linux/networking/wifi/test_initialization.py b/tests/linux/networking/wifi/test_initialization.py
+--- a/tests/linux/networking/wifi/test_initialization.py
++++ b/tests/linux/networking/wifi/test_initialization.py
+@@ -2,6 +2,7 @@
+ import allure
+ import pytest
+ from tests.linux.assertions import require
++from tests.linux.networking.assertions import require_onboard_radio
+ 
+ 
+ pytestmark = [pytest.mark.fone_platform("linux"), pytest.mark.linux_smoke, pytest.mark.device_baseline]
+@@ -26,5 +27,5 @@
+     @pytest.mark.fone_identity('5584e878d697bf1e74f8334ddcd7c63f', testops_id=14923,
+         legacy_full_name='tests.product.networking.wifi.test_initialization.TestWifiInitialization#test_wifi_initialized')
+     def test_wifi_initialized(self, devices, reporting):
+-        radio = require(devices['wifi'], 'On-board Wi-Fi PHY', driver='mt7921u', usb_id='0e8d:7961', reporting=reporting)
++        radio = require_onboard_radio(devices['wifi'], 'On-board Wi-Fi PHY', driver='mt7921u', reporting=reporting)
+         require(devices['net'], 'Wi-Fi network interface', driver='mt7921u', phy80211=radio['phy'], reporting=reporting)
+diff --git a/tests/framework/resources/test_bluetooth_identity.py b/tests/framework/resources/test_bluetooth_identity.py
+new file mode 100644
+--- /dev/null
++++ b/tests/framework/resources/test_bluetooth_identity.py
+@@ -0,0 +1,51 @@
++"""The same btusb model on a different USB port cannot satisfy the on-board check."""
++import pytest
++
++from tests.linux.networking.bluetooth import test_initialization as bluetooth
++
++
++def hci(port, name='hci0'):
++    return dict(name=name, driver='btusb', usb_id='0e8d:7961',
++                path=f"/sys/devices/platform/example/usb2/2-1/{port}/{port.split('/')[-1]}:1.2")
++
++
++def check(rows, reporting):
++    bluetooth.TestBluetoothInitialization().test_bluetooth_initialized({'bluetooth': rows}, reporting)
++
++
++@pytest.mark.parametrize('port', ['2-1.2', '2-1.10', '2-1.1/2-1.1.3'])
++def test_wrong_usb_device_cannot_supply_onboard_bluetooth(port, reporting):
++    item = hci(port)
++    with pytest.raises(AssertionError, match='On-board Bluetooth'):
++        check([item], reporting)
++
++
++@pytest.mark.parametrize('path', [None, '', '/sys/devices/platform/example'])
++def test_unresolved_usb_device_is_not_onboard(path, reporting):
++    with pytest.raises(AssertionError, match='On-board Bluetooth'):
++        check([dict(hci('2-1.1'), path=path)], reporting)
++
++
++def test_missing_path_is_not_onboard(reporting):
++    item = hci('2-1.1')
++    del item['path']
++    with pytest.raises(AssertionError, match='On-board Bluetooth'):
++        check([item], reporting)
++
++
++def test_onboard_adapter_without_external_peer(reporting):
++    check([hci('2-1.1')], reporting)
++
++
++@pytest.mark.parametrize('reverse', [False, True])
++def test_adapter_selection_is_order_independent(reverse, reporting):
++    rows = [hci('2-1.2'), hci('2-1.1', 'hci1')]
++    if reverse:
++        rows.reverse()
++    check(rows, reporting)
++
++
++@pytest.mark.parametrize('change', [{'driver': 'other'}, {'usb_id': '0000:0000'}])
++def test_one_row_must_satisfy_every_condition(change, reporting):
++    with pytest.raises(AssertionError, match='On-board Bluetooth'):
++        check([dict(hci('2-1.1'), **change), hci('2-1.2', 'hci1')], reporting)
+diff --git a/tests/framework/resources/test_wifi_identity.py b/tests/framework/resources/test_wifi_identity.py
+new file mode 100644
+--- /dev/null
++++ b/tests/framework/resources/test_wifi_identity.py
+@@ -0,0 +1,31 @@
++"""Only a network interface linked to the on-board Wi-Fi PHY counts."""
++import pytest
++
++from tests.linux.networking.wifi import test_initialization as wifi
++
++
++def radio(port, phy):
++    path = f'/sys/devices/platform/example/usb2/2-1/{port}/{port}:1.0'
++    return dict(path=path, driver='mt7921u', usb_id='0e8d:7961', phy=f'{path}/ieee80211/{phy}')
++
++
++def check(radios, linked, reporting):
++    net = dict(name='wlan0', driver='mt7921u', path=linked['path'], phy80211=linked['phy'])
++    wifi.TestWifiInitialization().test_wifi_initialized({'wifi': radios, 'net': [net]}, reporting)
++
++
++def test_external_radio_alone_is_not_onboard(reporting):
++    external = radio('2-1.2', 'phy0')
++    with pytest.raises(AssertionError, match='On-board Wi-Fi PHY'):
++        check([external], external, reporting)
++
++
++def test_onboard_radio_can_follow_an_identical_external_radio(reporting):
++    onboard = radio('2-1.1', 'phy1')
++    check([radio('2-1.2', 'phy0'), onboard], onboard, reporting)
++
++
++def test_external_interface_cannot_supply_the_onboard_radio(reporting):
++    external = radio('2-1.2', 'phy0')
++    with pytest.raises(AssertionError, match='Wi-Fi network interface'):
++        check([external, radio('2-1.1', 'phy1')], external, reporting)
