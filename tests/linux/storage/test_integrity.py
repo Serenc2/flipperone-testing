@@ -63,9 +63,20 @@ class TestStorageIntegrity:
         try:
             after = completed_reboot(planned_reboot, reporting)
             reference = verified_ufs_reference(ufs_write, reporting)
-            with reporting.step('Verify a new Linux boot preceded the persistence read'):
-                assert after.boot_id != reference['boot_id'], reference
-            completed(dut.linux.storage.read_after_reboot(reference, after.boot_id), reporting)
+            with reporting.step('Verify the UFS write belongs to the boot before the planned reboot'):
+                assert reference['boot_id'] == planned_reboot.before.boot_id, (
+                    f"UFS write boot {reference['boot_id']!r} differs from pre-reboot boot {planned_reboot.before.boot_id!r}")
+            result = dut.linux.storage.read_after_reboot(reference, after.boot_id)
+            completed(result, reporting)
+            with reporting.step('Verify the original UFS file identity after reboot'):
+                for field in ('path', 'filesystem_uuid', 'filesystem_root', 'inode'):
+                    expected = reference.get(field)
+                    actual = result.get(field)
+                    assert expected not in (None, '') and actual == expected, (
+                        f'UFS readback {field}: expected {expected!r}, observed {actual!r}')
+            with reporting.step('Compare the observed UFS readback digest with the original write'):
+                observed = result.get('sha256')
+                assert observed and observed == reference['sha256'], 'UFS readback SHA-256 missing or changed'
         finally:
             dut.linux.storage.cleanup_reference()
 
