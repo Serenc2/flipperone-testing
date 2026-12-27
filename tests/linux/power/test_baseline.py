@@ -2,6 +2,9 @@
 import allure
 import pytest
 
+from tests.linux import board_expectations as board
+from tests.linux.assertions import require, require_number
+
 pytestmark = [pytest.mark.fone_platform('linux'), pytest.mark.device_baseline]
 
 
@@ -23,11 +26,16 @@ pytestmark = [pytest.mark.fone_platform('linux'), pytest.mark.device_baseline]
 @pytest.mark.fone_identity('b4b1a8e304796a972becc54cf94f4a7e', testops_id=16380,
     legacy_full_name='tests.product.power.test_baseline#test_battery_status_is_available')
 def test_battery_status_is_available(devices, reporting):
-    batteries = [item for item in devices['power_supply'] if item['type'] == 'Battery']
-    with reporting.step('Verify Linux exposes a battery power supply'):
-        reporting.attach_json('Battery power supplies', batteries)
-        assert batteries, 'Battery power-supply interface is missing'
+    supplies = devices['power_supply']
+    if devices.get('model') == board.MODEL:
+        batteries = [require(supplies, 'Battery gauge', name=board.BATTERY_NAME,
+                             type='Battery', reporting=reporting)]
+    else:
+        batteries = [item for item in supplies if item['type'] == 'Battery']
+        with reporting.step('Verify Linux exposes a battery power supply'):
+            reporting.attach_json('Battery power supplies', batteries)
+            assert batteries, 'Battery power-supply interface is missing'
     with reporting.step('Verify the battery reports a capacity of 0..100 %'):
         for battery in batteries:
-            assert battery['capacity'] is not None, battery
-            assert 0 <= int(battery['capacity']) <= 100, 'Invalid battery percentage'
+            capacity = require_number(battery, 'capacity', integer=True)
+            assert 0 <= capacity <= 100, f'Invalid battery percentage: {capacity}'
