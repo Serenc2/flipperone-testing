@@ -220,11 +220,14 @@ class UserUpdateScenario(ProfileScenario):
             if expected_wifi is not None:
                 self.resources.deadline = min(original_deadline, time.time() + 60)
             observed = self._probe('observe')
-            while (expected_wifi is not None and observed['active_wifi'] != expected_wifi
-                   and time.time() < self.resources.deadline):
-                time.sleep(min(2, self.resources.deadline - time.time()))
-                if time.time() < self.resources.deadline:
-                    observed = self._probe('observe')
+            while expected_wifi is not None and observed['active_wifi'] != expected_wifi:
+                remaining = self.resources.deadline - time.time()
+                if remaining <= 0:
+                    break
+                time.sleep(min(2, remaining))
+                if time.time() >= self.resources.deadline:
+                    break
+                observed = self._probe('observe')
             return observed
         finally:
             self.resources.deadline = original_deadline

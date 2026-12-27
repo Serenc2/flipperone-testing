@@ -76,7 +76,13 @@ class TestUserUpdate:
                 assert updated['target']['subvolume']['Parent UUID'] == updated['observation']['catalog'][stock]['uuid']
             booted = scenario.boot(updated['target']['name'], updated['target']['subvolume'], cold=True)
             verify_updated_boot(booted, scenario.original, updated, target, baseline, reporting)
-            verify_persistence(baseline, scenario.observe(expected_wifi=baseline['active_wifi']), reporting)
+            observed = scenario.observe(expected_wifi=baseline['active_wifi'])
+            with reporting.step('Verify the persistence sample came from the updated profile'):
+                runtime = observed['runtime']
+                assert runtime['profile']['release']['BUILD_ID'] == target
+                assert runtime['fsroot'] == booted['fsroot']
+                assert runtime['profile']['subvolume'] == booted['profile']['subvolume']
+            verify_persistence(baseline, observed, reporting)
         restored(scenario.restored, scenario.original, reporting=reporting)
         with reporting.step('Verify update fixtures and protected network configuration were cleaned up'):
             assert scenario.restored['home_fixture_removed']
