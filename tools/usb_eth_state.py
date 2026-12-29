@@ -2,6 +2,7 @@
 """Read USB Ethernet state locally without changing roles or restarting services."""
 import argparse
 import json
+import sys
 from pathlib import Path
 
 
@@ -14,6 +15,8 @@ VALUES = {
                       'super-speed', 'super-speed-plus'),
     'carrier': ('0', '1'),
 }
+
+LINK_SPEEDS = ('high-speed', 'super-speed', 'super-speed-plus')
 
 
 def read(path):
@@ -53,16 +56,45 @@ def snapshot(root=Path('/sys')):
             'carrier': observed('carrier', read(root / 'class/net/flipusb0/carrier'))}
 
 
-def compare(before, after):
-    if not isinstance(before, dict) or before.keys() != VALUES.keys():
+def normalize(data):
+    if not isinstance(data, dict) or data.keys() != VALUES.keys():
         raise ValueError('Expected a standalone USB Ethernet snapshot')
-    before = before.copy()
-    for key, value in before.items():
+    result = {}
+    for key, value in data.items():
         if value is not None and observed(key, value) is None:
             raise ValueError('Invalid snapshot field: ' + key)
-        before[key] = observed(key, value)
+        result[key] = observed(key, value)
+    return result
+
+
+def load_snapshot(path):
+    data = path.read_text(encoding='utf-8-sig')
+    return normalize(json.loads(data, object_pairs_hook=unique_fields))
+
+
+def missing_fields(before, after):
+    return [key for key in VALUES if before[key] is None or after[key] is None]
+
+
+def link_up(state):
+    return (state['role'] == 'device' and state['gadget_bound'] is True
+            and state['udc_state'] == 'configured' and state['current_speed'] in LINK_SPEEDS
+            and state['carrier'] == '1')
+
+
+def compare(before, after):
+    before = normalize(before)
+    after = normalize(after)
+    missing = missing_fields(before, after)
+    if missing:
+        status = 'incomplete'
+    elif link_up(after):
+        status = 'link-up'
+    else:
+        status = 'link-down'
     return {'before': before, 'after': after,
-            'changed': [key for key in VALUES if before[key] != after[key]]}
+            'changed': [key for key in VALUES if before[key] != after[key]],
+            'missing': missing, 'status': status}
 
 
 def unique_fields(pairs):
@@ -79,10 +111,12 @@ def main():
     result = snapshot()
     if args.before:
         try:
-            data = args.before.read_text(encoding='utf-8-sig')
-            result = compare(json.loads(data, object_pairs_hook=unique_fields), result)
+            result = compare(load_snapshot(args.before), result)
         except (OSError, ValueError):
             parser.error('Could not read a valid standalone snapshot')
+        if result['missing']:
+            print('usb_eth_state: missing values: ' + ', '.join(result['missing']),
+                  file=sys.stderr)
     print(json.dumps(result, indent=2))
 
 
