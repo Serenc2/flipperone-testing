@@ -157,6 +157,130 @@ def test_runner_rejects_invalid_baseline(tmp_path):
         retest.run(baseline, tmp_path, input_fn=scripted([]))
 
 
+def host_sysfs(tmp_path, carrier='1', interface='usb0'):
+    root = tmp_path / 'host-sys'
+    write(root, 'class/net/' + interface + '/carrier', carrier)
+    return root
+
+
+def test_runner_records_host_evidence_separately_from_device_fields(sysfs, tmp_path):
+    out = tmp_path / 'out'
+    out.mkdir()
+    baseline = baseline_file(tmp_path, sysfs)
+    host_root = host_sysfs(tmp_path, carrier='1')
+    pings = []
+
+    def ping_fn(target):
+        pings.append(target)
+        return True
+
+    stamps = iter(['2026-12-29T10:00:00Z', '2026-12-29T10:01:00Z'])
+    results = retest.run(
+        baseline,
+        out,
+        input_fn=scripted(['', '', '12', 'no', '', '8', 'yes']),
+        snapshot_root=sysfs,
+        host_interface='usb0',
+        host_root=host_root,
+        ping_target='192.0.2.1',
+        ping_fn=ping_fn,
+        now=stamps.__next__,
+    )
+    first = json.loads((out / 'first-return.json').read_text(encoding='utf-8'))
+    reconnect = json.loads((out / 'reconnect.json').read_text(encoding='utf-8'))
+    expected = {'interface': 'usb0', 'carrier': '1', 'ping_target': '192.0.2.1', 'ping': True}
+    assert first['host'] == {**expected, 'captured_at': '2026-12-29T10:00:00Z'}
+    assert reconnect['host'] == {**expected, 'captured_at': '2026-12-29T10:01:00Z'}
+    assert pings == ['192.0.2.1', '192.0.2.1']
+    assert 'host' not in first['comparison']
+    assert set(first['comparison']) == {'before', 'after', 'changed', 'missing', 'status'}
+    summary = retest.summarize(results[0])
+    assert 'host interface: usb0' in summary
+    assert 'host carrier: 1' in summary
+    assert 'host ping: yes to 192.0.2.1' in summary
+    assert 'host evidence missing' not in summary
+
+
+def test_runner_marks_missing_host_evidence_and_warns(sysfs, tmp_path):
+    out = tmp_path / 'out'
+    out.mkdir()
+    baseline = baseline_file(tmp_path, sysfs)
+    results = retest.run(
+        baseline,
+        out,
+        input_fn=scripted(['', '', '12', 'yes', '', '8', 'yes']),
+        snapshot_root=sysfs,
+        now=lambda: '2026-12-29T10:00:00Z',
+    )
+    for result in results:
+        assert result['comparison']['status'] == 'link-up'
+        assert result['host'] == {'interface': None, 'carrier': None, 'ping_target': None,
+                                  'ping': None, 'captured_at': '2026-12-29T10:00:00Z'}
+        summary = retest.summarize(result)
+        assert 'host interface: missing' in summary
+        assert 'host carrier: missing' in summary
+        assert 'host ping: missing' in summary
+        assert 'warning: host evidence missing: interface, carrier, ping_target, ping' in summary
+        assert 'do not count this attempt as recovery' in summary
+
+
+def test_unreadable_host_carrier_and_failed_ping_stay_separate(sysfs, tmp_path):
+    out = tmp_path / 'out'
+    out.mkdir()
+    baseline = baseline_file(tmp_path, sysfs)
+    host_root = host_sysfs(tmp_path, carrier='unknown')
+    results = retest.run(
+        baseline,
+        out,
+        input_fn=scripted(['', '', '4', 'no', '', '6', 'no']),
+        snapshot_root=sysfs,
+        host_interface='usb0',
+        host_root=host_root,
+        ping_target='192.0.2.1',
+        ping_fn=lambda target: None,
+        now=lambda: '2026-12-29T10:00:00Z',
+    )
+    host = results[0]['host']
+    assert host['interface'] == 'usb0'
+    assert host['carrier'] is None and host['ping'] is None
+    summary = retest.summarize(results[0])
+    assert 'host carrier: missing' in summary
+    assert 'host ping: missing' in summary
+    assert 'warning: host evidence missing: carrier, ping; do not count this attempt as recovery' in summary
+
+
+def test_failed_ping_is_recorded_evidence_not_missing(sysfs, tmp_path):
+    out = tmp_path / 'out'
+    out.mkdir()
+    baseline = baseline_file(tmp_path, sysfs)
+    host_root = host_sysfs(tmp_path, carrier='0')
+    results = retest.run(
+        baseline,
+        out,
+        input_fn=scripted(['', '', '4', 'no', '', '6', 'no']),
+        snapshot_root=sysfs,
+        host_interface='usb0',
+        host_root=host_root,
+        ping_target='192.0.2.1',
+        ping_fn=lambda target: False,
+        now=lambda: '2026-12-29T10:00:00Z',
+    )
+    host = results[0]['host']
+    assert host['carrier'] == '0' and host['ping'] is False
+    summary = retest.summarize(results[0])
+    assert 'host carrier: 0' in summary
+    assert 'host ping: no to 192.0.2.1' in summary
+    assert 'host evidence missing' not in summary
+
+
+def test_invalid_host_interface_is_not_read(tmp_path):
+    root = host_sysfs(tmp_path, carrier='1')
+    assert retest.read_host_carrier(root, '../host-sys/class/net/usb0') is None
+    assert retest.read_host_carrier(root, '') is None
+    assert retest.read_host_carrier(root, None) is None
+    assert retest.read_host_carrier(root, 'usb0') == '1'
+
+
 def test_parse_metadata_rejects_invalid_values():
     assert retest.parse_elapsed('') is None
     assert retest.parse_elapsed('0') == 0

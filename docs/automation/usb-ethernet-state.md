@@ -4,7 +4,7 @@ For [issue #43](https://github.com/flipperdevices/flipperone-testing/issues/43),
 
 ## Runbook on the DUT
 
-Use one baseline for both attempts. Save `first-return.json` and `reconnect.json` separately and keep the elapsed time and host result for each attempt.
+Use one baseline for both attempts. Save `first-return.json` and `reconnect.json` separately and keep the elapsed time, the manual host result and the host-side record for each attempt. Device fields alone do not establish end-to-end host connectivity.
 
 1. Prepare the DUT. Open a local console on the DUT, connect the USB-C1 port to the computer and confirm that USB Ethernet works on the computer.
 2. Take the baseline with USB Ethernet working on USB-C1:
@@ -14,18 +14,27 @@ Use one baseline for both attempts. Save `first-return.json` and `reconnect.json
    ```
 
    Check that none of the five fields in `before.json` is `null`. A missing baseline value makes both comparisons incomplete.
-3. Start the runner from the checkout root:
+3. Start the runner on the computer that has the USB Ethernet interface, from the checkout root:
 
    ```sh
-   python3 tools/usb_eth_retest.py --baseline before.json
+   python3 tools/usb_eth_retest.py --baseline before.json \
+       --host-interface usb0 --ping-target <DUT address>
    ```
 
-   Use `--out DIR` to write the result files to another directory. The default is the current directory.
+   Find the interface name on the computer with `ls /sys/class/net`. Use `--out DIR` to write the result files to another directory. The default is the current directory. The runner reads the host carrier from `/sys/class/net/<interface>/carrier` on this computer and pings the target once per attempt. If an option is not given or the value cannot be read, the matching field is `null` and the summary warns that host evidence is missing. Use `--host-sysfs DIR` only when the host sysfs is mounted at another path.
 4. Move the USB-C cable from USB-C1 to the monitor. Wait about 10 seconds until the monitor and its USB hub are detected, then press Enter.
 5. Move the cable back to the computer once. Press Enter to capture `first-return.json`.
    Enter the elapsed time in seconds from moving the cable back to this snapshot. Enter whether USB Ethernet works on the computer now (`yes` or `no`). Leave an answer blank if it was not measured. The runner stores `null` and prints `not recorded`.
 6. Do not reconnect before step 5 is captured. Then disconnect and reconnect the cable at the computer once for the workaround reconnect. Press Enter to capture `reconnect.json`. Enter the elapsed time and host result for this attempt.
-7. Check the console output and the two JSON files. Both comparisons use the same `before.json`. Each file contains `attempt`, `captured_at`, `elapsed_seconds`, `host_connected` and `comparison`. `host_connected` is `true`, `false` or `null`.
+7. Check the console output and the two JSON files. Both comparisons use the same `before.json`. Each file contains `attempt`, `captured_at`, `elapsed_seconds`, `host_connected`, `host` and `comparison`. `host_connected` is the manual answer and is `true`, `false` or `null`. `host` is the automatic record from this computer:
+
+   - `interface`: interface name used for the carrier reading.
+   - `carrier`: host carrier reading, `"1"` or `"0"`, or `null` if unreadable.
+   - `ping_target`: address passed to ping.
+   - `ping`: `true` when the ping succeeded, `false` when it failed, `null` when no target was given or ping could not run.
+   - `captured_at`: UTC time of the host record for this attempt.
+
+   The host record is stored outside `comparison`. `comparison` contains device fields only.
 
 ## Reading the result
 
@@ -35,7 +44,7 @@ Use one baseline for both attempts. Save `first-return.json` and `reconnect.json
 - `link-down`: all five fields are observed and at least one does not match the condition above. The failure state from the original logs (`not attached`, `unknown`, carrier `0` with a bound gadget) is `link-down`.
 - `incomplete`: at least one field is `null` in the baseline or the attempt. The runner prints the missing field names and a warning. Do not count an incomplete attempt as recovery, even when `changed` is empty or the other fields look healthy.
 
-A missing `elapsed_seconds` or `host_connected` is printed as `not recorded` and stored as `null`. A missing value is not treated as a successful result.
+A missing `elapsed_seconds` or `host_connected` is printed as `not recorded` and stored as `null`. A missing host evidence field is printed as `missing` and stored as `null`. When any host evidence field of `interface`, `carrier`, `ping_target` or `ping` is missing, the summary prints `warning: host evidence missing` with the field names and says not to count the attempt as recovery. A missing value is not treated as a successful result. The runner does not guess the interface name or ping target.
 
 The comparison tracks the fixed interface name `flipusb0`. An empty `changed` list means the five recorded fields match, even if some are unknown in both snapshots. It cannot establish that the same adapter returned. If the network interface is renamed, the helper does not follow it. Carrier is read independently from the interface currently named `flipusb0`, even if no unique NCM owner is visible. In that case, do not attribute its carrier to the original gadget. Verify device continuity separately.
 
